@@ -1,0 +1,19 @@
+name: 予約実行の停止を防ぐ
+
+# 公開リポジトリは60日間更新がないと予約実行が止まるため、月に1回、記録の予約を有効にし直す。
+on:
+  schedule:
+    - cron: '13 3 1 * *'
+  workflow_dispatch:
+
+permissions:
+  actions: write
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/collect.yml/enable"
