@@ -53,6 +53,8 @@ def before_page():
                '<div class="weather1_bodyUnit"><div><span class="weather1_bodyUnitLabelTitle">風速</span>'
                '<span class="weather1_bodyUnitLabelData">3m</span></div></div>'
                '<div class="weather1_bodyUnit"><p class="weather1_bodyUnitImage is-wind7"></p></div>'
+               '<div class="weather1_bodyUnit"><div><span class="weather1_bodyUnitLabelTitle">波高</span>'
+               '<span class="weather1_bodyUnitLabelData">2cm</span></div></div>'
                '</div></div>')
     return (f'<div class="grid_unit"><div class="table1"><table>{boats}</table></div></div>'
             f'<div class="grid_unit"><div class="table1"><table><tbody>{starts}</tbody></table></div>{weather}</div>')
@@ -68,7 +70,7 @@ def test_parse_trio_win_place_and_beforeinfo():
                                   "propeller": "新", "parts_exchange": ["リング"], "weight_adjustment": "0.0"}
     assert info["start_exhibition"][0] == {"lane": "1", "st": ".11"}
     assert info["weather"] == {"as_of": "11R時点", "気温": "12.0℃", "水面の向きコード": "is-direction3",
-                               "天候": "曇り", "風速": "3m", "風向コード": "is-wind7"}
+                               "天候": "曇り", "風速": "3m", "風向コード": "is-wind7", "波高": "2cm"}
     assert parsers.tables_text(parsers.soup_of(win_place_page()))[0][0] == ["1", "選手1", "1.5"]
     assert parsers.parse_trio(parsers.soup_of("<p></p>")) == {}
     assert parsers.cancelled(parsers.soup_of("<p>※ 該当レースは中止になりました。</p>"))
@@ -128,6 +130,9 @@ def test_one_race_saves_all_four_pages_without_html(tmp_path):
     assert "<td" not in json.dumps(record, ensure_ascii=False)        # ページそのものは残さない
     assert [u.split("/race/")[1].split("?")[0] for u in seen] == ["index", *backfill.KINDS]
     assert not (tmp_path / "days").exists()                             # 試しでは日の完了にしない
+    assert all(n == 1 for n in b.quality.values()), b.quality
+    text = backfill.log_quality(b.quality, 1)
+    assert "3連単120通り 1" in text and "12.3" not in text
 
 
 def test_resume_skips_saved_races_and_marks_day_done(tmp_path):
