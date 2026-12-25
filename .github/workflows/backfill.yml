@@ -3,8 +3,11 @@ name: 過去レースの取得
 # 時刻は UTC（日本時間 = UTC + 9 時間）。公式サイトの負担を減らすため、レースのない夜間だけ動かす。
 # 動いてよい時間帯（日本時間 21:30〜3:55、4:35〜7:55）の外で起動した場合は、何もせずに終わる。
 # 取得済みのレースと日は飛ばすので、何回起動しても続きから取る。
-# 夜間の自動起動（schedule）は、試しの結果を確認してから追加する。
+# 6〜9月を先に取り、そのあと10〜12月を取る（集める順番）。全部そろったら schedule を消す。
 on:
+  schedule:
+    - cron: '37 12 * * *'  # 21:37
+    - cron: '37 19 * * *'  # 04:37
   workflow_dispatch:
     inputs:
       from:
@@ -14,7 +17,7 @@ on:
       to:
         description: '終了日 YYYY-MM-DD'
         type: string
-        default: '2026-11-30'
+        default: '2026-12-24'
       venues:
         description: '場コード（試し用。例 12）。空欄なら全場'
         type: string
@@ -52,13 +55,13 @@ jobs:
           ODDS_R2_ENDPOINT_URL: ${{ secrets.ODDS_R2_ENDPOINT_URL }}
           ODDS_R2_BUCKET: ${{ secrets.ODDS_R2_BUCKET }}
           FROM: ${{ inputs.from || '2026-06-01' }}
-          TO: ${{ inputs.to || '2026-11-30' }}
+          TO: ${{ inputs.to || '2026-12-24' }}
           VENUES: ${{ inputs.venues }}
           MAX_RACES: ${{ inputs.max_races }}
           ANY_TIME: ${{ inputs.any_time }}
           RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
         run: |
-          args=(--from "$FROM" --to "$TO" --skip-months 2026-09 --run-id "$RUN_ID")
+          args=(--from "$FROM" --to "$TO" --run-id "$RUN_ID")
           if [[ -n "$VENUES" ]]; then args+=(--venues "$VENUES"); fi
           if [[ -n "$MAX_RACES" ]]; then args+=(--max-races "$MAX_RACES"); fi
           if [[ "$ANY_TIME" == true ]]; then args+=(--any-time); fi
