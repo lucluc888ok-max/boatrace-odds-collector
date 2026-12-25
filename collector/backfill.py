@@ -20,6 +20,9 @@ PARSER_VERSION = 1
 KINDS = ("odds3t", "odds3f", "oddstf", "beforeinfo")
 RACES = range(1, 13)
 PROBE = 5   # 最初のこの件数のレースで3連単が1件も読めなければ止める
+# 読み取りの出来を、中身を出さずに件数だけで確かめるための項目（各レースで条件を満たせば1）
+QUALITY = ("3連単120通り", "3連複20通り", "単勝6艇", "複勝6艇", "締切時刻", "締切時オッズ表示",
+           "直前6艇", "展示タイム6艇", "チルト6艇", "スタート展示6艇", "気象（風速・波高）")
 # 公式サイトの負担を減らすため、レースのない時間だけ動かす（日本時間）。4:00〜4:30 は公式の休止時間
 WINDOWS = (("21:30", "03:55"), ("04:35", "07:55"))
 MAX_RUN = timedelta(hours=5, minutes=40)   # 1回の実行の上限（6時間）より少し短く
@@ -88,9 +91,14 @@ class Backfill:
         self.run_id, self.venues, self.max_races = run_id, venues, max_races
         self.counts = {"days_done": 0, "days_skipped": 0, "races_saved": 0, "races_skipped": 0,
                        "races_incomplete": 0, "cancelled": 0, "trifecta_empty": 0, "pages_empty": 0}
+        self.quality = {name: 0 for name in QUALITY}
 
     def time_left(self):
         return self.now() < self.stop_at - timedelta(minutes=1)
+
+    def check_quality(self, pages_):
+        for name, ok in quality_flags(pages_).items():
+            self.quality[name] += int(ok)
 
     def run(self, days):
         for day in days:
@@ -152,6 +160,7 @@ class Backfill:
             record["status"] = "ok"
             if record["pages"]["odds3t"]["status"] != "ok":
                 self.counts["trifecta_empty"] += 1
+            self.check_quality(record["pages"])
         tried = self.counts["races_saved"] + 1
         if tried >= PROBE and self.counts["trifecta_empty"] >= tried:
             raise pages.Stop(f"最初の{PROBE}レースで3連単オッズが読めませんでした")
@@ -160,12 +169,39 @@ class Backfill:
         return True
 
 
+def quality_flags(pages_):
+    t3, t3f, tf, bi = (pages_[k] for k in KINDS)
+    tf_data, bi_data = tf.get("data") or {}, bi.get("data") or {}
+    boats = bi_data.get("boats") or {}
+    starts = bi_data.get("start_exhibition") or []
+    weather = bi_data.get("weather") or {}
+    return {
+        "3連単120通り": len(t3.get("data") or {}) == 120,
+        "3連複20通り": len(t3f.get("data") or {}) == 20,
+        "単勝6艇": len(tf_data.get("win") or {}) == 6,
+        "複勝6艇": len(tf_data.get("place") or {}) == 6,
+        "締切時刻": bool(t3.get("deadline_on_page")),
+        "締切時オッズ表示": bool(t3.get("closed_label")),
+        "直前6艇": len(boats) == 6,
+        "展示タイム6艇": len(boats) == 6 and all(b.get("exhibition_time") for b in boats.values()),
+        "チルト6艇": len(boats) == 6 and all(b.get("tilt") for b in boats.values()),
+        "スタート展示6艇": len(starts) == 6 and all(s.get("st") for s in starts),
+        "気象（風速・波高）": bool(weather.get("風速") and weather.get("波高")),
+    }
+
+
 def date_range(first, last, skip_months=()):
     day = first
     while day <= last:
         if f"{day:%Y-%m}" not in skip_months:
             yield day
         day += timedelta(days=1)
+
+
+def log_quality(quality, saved):
+    if not saved:
+        return ""
+    return "読めたレース数: " + " / ".join(f"{name} {n}" for name, n in quality.items()) + f"（保存 {saved} 中）"
 
 
 def log_counts(counts, fetcher_counts, stopped):
@@ -213,6 +249,7 @@ def main(argv=None):
         stopped, code = f"保存エラー: {error}", 1
     remaining = sum(1 for day in days if not store.exists(day_key(day))) if code != 1 else None
     print(log_counts(job.counts, fetcher.counts, stopped))
+    print(log_quality(job.quality, job.counts["races_saved"]))
     if remaining is not None:
         print(f"まだ終わっていない日: {remaining} / {len(days)}")
     return code
