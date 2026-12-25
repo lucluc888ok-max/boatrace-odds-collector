@@ -23,8 +23,11 @@ PROBE = 5   # 最初のこの件数のレースで3連単が1件も読めなけ�
 # 読み取りの出来を、中身を出さずに件数だけで確かめるための項目（各レースで条件を満たせば1）
 QUALITY = ("3連単120通り", "3連複20通り", "単勝6艇", "複勝6艇", "締切時刻", "締切時オッズ表示",
            "直前6艇", "展示タイム6艇", "チルト6艇", "スタート展示6艇", "気象（風速・波高）")
-# 公式サイトの負担を減らすため、レースのない時間だけ動かす（日本時間）。4:00〜4:30 は公式の休止時間
-WINDOWS = (("21:30", "03:55"), ("04:35", "07:55"))
+# 動いてよい時間帯と、ページの間隔（秒）。日本時間。4:00〜4:30 は公式の休止時間なので動かない。
+# レース開催中の昼は、間隔を20秒に広げて負担を減らす。
+NIGHT, DAY = 3.0, 20.0
+WINDOWS = (("21:30", "03:55", NIGHT), ("04:35", "07:55", NIGHT),
+           ("08:00", "13:35", DAY), ("13:40", "19:15", DAY), ("19:20", "21:25", DAY))
 MAX_RUN = timedelta(hours=5, minutes=40)   # 1回の実行の上限（6時間）より少し短く
 
 
@@ -41,17 +44,17 @@ def day_key(day):
 
 
 def window_end(now):
-    """今が動いてよい時間帯なら、その終わりの時刻を返す。外なら None。"""
-    for first, last in WINDOWS:
+    """今が動いてよい時間帯なら、(終わりの時刻, ページの間隔) を返す。外なら None。"""
+    for first, last, interval in WINDOWS:
         start = datetime.combine(now.date(), datetime.strptime(first, "%H:%M").time(), JST)
         end = datetime.combine(now.date(), datetime.strptime(last, "%H:%M").time(), JST)
         if end <= start:   # 日付をまたぐ
             if now >= start:
-                return end + timedelta(days=1)
+                return end + timedelta(days=1), interval
             if now < end:
-                return end
+                return end, interval
         elif start <= now < end:
-            return end
+            return end, interval
     return None
 
 
@@ -228,16 +231,18 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     now = jst_now()
-    end = now + MAX_RUN if args.any_time else window_end(now)
-    if end is None:
+    window = (now + MAX_RUN, NIGHT) if args.any_time else window_end(now)
+    if window is None:
         print("動いてよい時間帯の外なので終わります")
         return 0
+    end, interval = window
     stop_at = min(end, now + MAX_RUN)
+    print(f"ページの間隔: {interval:.0f}秒以上")
     store = LocalStore(args.local_dir) if args.local_dir else R2Store.from_env()
     days = list(date_range(date.fromisoformat(args.first), date.fromisoformat(args.last),
                            {m.strip() for m in args.skip_months.split(",") if m.strip()}))
     venues = [v.strip() for v in args.venues.split(",")] if args.venues else None
-    fetcher = pages.Fetcher()
+    fetcher = pages.Fetcher(interval=interval)
     job = Backfill(store, fetcher, stop_at, run_id=args.run_id, venues=venues, max_races=args.max_races)
     stopped = None
     code = 0
