@@ -14,6 +14,8 @@ MAX_ERRORS_IN_ROW = 5       # 続けて失敗したら止める回数
 MAX_PAGE = 2 * 1024 * 1024
 USER_AGENT = "boatrace-odds-collector (personal research; low frequency)"
 VENUE = re.compile(r"0[1-9]|1[0-9]|2[0-4]")
+# 3連単、3連複、単勝・複勝、直前情報（出走表は締切時刻の確認用）
+PAGE_KINDS = ("odds3t", "odds3f", "oddstf", "beforeinfo", "racelist")
 
 
 class Stop(Exception):
@@ -28,7 +30,7 @@ class NoRedirects(HTTPRedirectHandler):
 def page_url(kind, day: date, venue=None, race=None):
     if kind == "index":
         return f"{HOST}/owpc/pc/race/index?hd={day:%Y%m%d}"
-    if kind not in {"racelist", "odds3t"} or not VENUE.fullmatch(venue or "") or not 1 <= race <= 12:
+    if kind not in PAGE_KINDS or not VENUE.fullmatch(venue or "") or not 1 <= race <= 12:
         raise ValueError("ページの指定が正しくありません")
     return f"{HOST}/owpc/pc/race/{kind}?rno={race}&jcd={venue}&hd={day:%Y%m%d}"
 

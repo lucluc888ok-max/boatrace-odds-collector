@@ -1,0 +1,65 @@
+name: 過去レースの取得
+
+# 時刻は UTC（日本時間 = UTC + 9 時間）。公式サイトの負担を減らすため、レースのない夜間だけ動かす。
+# 動いてよい時間帯（日本時間 21:30〜3:55、4:35〜7:55）の外で起動した場合は、何もせずに終わる。
+# 取得済みのレースと日は飛ばすので、何回起動しても続きから取る。
+# 夜間の自動起動（schedule）は、試しの結果を確認してから追加する。
+on:
+  workflow_dispatch:
+    inputs:
+      from:
+        description: '開始日 YYYY-MM-DD'
+        type: string
+        default: '2026-06-01'
+      to:
+        description: '終了日 YYYY-MM-DD'
+        type: string
+        default: '2026-11-30'
+      venues:
+        description: '場コード（試し用。例 12）。空欄なら全場'
+        type: string
+        default: ''
+      max_races:
+        description: '保存するレース数の上限（試し用）。空欄なら上限なし'
+        type: string
+        default: ''
+      any_time:
+        description: '夜間以外でも動かす（試し用）'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backfill
+  cancel-in-progress: false
+
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m pip install --quiet beautifulsoup4==4.12.3
+      - name: 取得（ログには件数だけを出す）
+        shell: bash
+        env:
+          ODDS_R2_ACCESS_KEY_ID: ${{ secrets.ODDS_R2_ACCESS_KEY_ID }}
+          ODDS_R2_SECRET_ACCESS_KEY: ${{ secrets.ODDS_R2_SECRET_ACCESS_KEY }}
+          ODDS_R2_ENDPOINT_URL: ${{ secrets.ODDS_R2_ENDPOINT_URL }}
+          ODDS_R2_BUCKET: ${{ secrets.ODDS_R2_BUCKET }}
+          FROM: ${{ inputs.from || '2026-06-01' }}
+          TO: ${{ inputs.to || '2026-11-30' }}
+          VENUES: ${{ inputs.venues }}
+          MAX_RACES: ${{ inputs.max_races }}
+          ANY_TIME: ${{ inputs.any_time }}
+          RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          args=(--from "$FROM" --to "$TO" --skip-months 2026-09 --run-id "$RUN_ID")
+          if [[ -n "$VENUES" ]]; then args+=(--venues "$VENUES"); fi
+          if [[ -n "$MAX_RACES" ]]; then args+=(--max-races "$MAX_RACES"); fi
+          if [[ "$ANY_TIME" == true ]]; then args+=(--any-time); fi
+          python3 -m collector.backfill "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
