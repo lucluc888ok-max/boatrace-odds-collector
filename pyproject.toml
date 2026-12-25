@@ -1,0 +1,10 @@
+[project]
+name = "boatrace-odds-collector"
+version = "0.1.0"
+description = "過去レースのオッズと直前情報を低頻度で記録する個人用の取得ツール"
+requires-python = ">=3.12"
+dependencies = ["beautifulsoup4==4.12.3"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
