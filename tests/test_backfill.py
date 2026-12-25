@@ -169,13 +169,15 @@ def test_probe_stops_when_trifecta_cannot_be_read(tmp_path):
     assert b.counts["races_saved"] == backfill.PROBE - 1
 
 
-def test_window_end_only_at_night():
+def test_window_end_and_interval():
     at = lambda h, m: datetime(2026, 12, 25, h, m, tzinfo=JST)  # noqa: E731
-    assert backfill.window_end(at(22, 0)) == datetime(2026, 12, 26, 3, 55, tzinfo=JST)
-    assert backfill.window_end(at(1, 0)) == at(3, 55)
-    assert backfill.window_end(at(4, 10)) is None
-    assert backfill.window_end(at(5, 0)) == at(7, 55)
-    assert backfill.window_end(at(13, 0)) is None
+    assert backfill.window_end(at(22, 0)) == (datetime(2026, 12, 26, 3, 55, tzinfo=JST), 3.0)
+    assert backfill.window_end(at(1, 0)) == (at(3, 55), 3.0)
+    assert backfill.window_end(at(4, 10)) is None                       # 公式の休止時間
+    assert backfill.window_end(at(5, 0)) == (at(7, 55), 3.0)
+    assert backfill.window_end(at(13, 0)) == (at(13, 35), 20.0)         # 昼は20秒
+    assert backfill.window_end(at(20, 0)) == (at(21, 25), 20.0)
+    assert backfill.window_end(at(21, 27)) is None
 
 
 def test_date_range_skips_months():
