@@ -205,3 +205,13 @@ def test_signature_matches_aws_documented_example():
     assert headers["authorization"].endswith(
         "SignedHeaders=host;range;x-amz-content-sha256;x-amz-date,"
         " Signature=f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41")
+
+
+def test_max_venues_picks_first_venue_with_races_left(tmp_path):
+    clock = FakeClock(datetime(2026, 12, 25, 9, 0, tzinfo=run.JST))
+    store, fetcher = make(tmp_path, clock)
+    c = run.Collector(store, fetcher, DAY, run.at(DAY, "10:00"), run.at(DAY, "24:00"),
+                      now=clock.now, sleep=clock.sleep, max_venues=1)
+    targets = c.plan()
+    assert {t.venue for t in targets} == {"01"} and len(targets) == 12
+    assert c.counts["venues"] == 1

@@ -48,11 +48,12 @@ def at(day, hhmm):
 
 class Collector:
     def __init__(self, store, fetcher, day, start, end, venues=None, races=None,
-                 now=jst_now, sleep=time.sleep, run_id="local", lead=LEAD_MINUTES):
+                 now=jst_now, sleep=time.sleep, run_id="local", lead=LEAD_MINUTES, max_venues=None):
         self.store, self.fetcher, self.day = store, fetcher, day
         self.start, self.end = start, end
         self.venues, self.races = venues, races
         self.now, self.sleep, self.run_id, self.lead = now, sleep, run_id, lead
+        self.max_venues = max_venues
         self.counts = {"venues": 0, "planned": 0, "fetched": 0, "parsed": 0, "before_deadline": 0,
                        "after_deadline": 0, "missed": 0, "unreadable": 0, "page_errors": 0}
 
@@ -63,19 +64,26 @@ class Collector:
         venues = pages.parse_venues(pages.text(body), self.day)
         if self.venues:
             venues = [v for v in venues if v in self.venues]
-        self.counts["venues"] = len(venues)
         targets = []
+        used = 0
         for venue in venues:
+            if self.max_venues and used >= self.max_venues:
+                break
             body = self.fetcher.get(pages.page_url("racelist", self.day, venue, 1))
             if body is None:
                 self.counts["page_errors"] += 1
                 continue
+            found = []
             for race, deadline in pages.parse_deadlines(pages.text(body)).items():
                 when = at(self.day, deadline.strftime("%H:%M"))
                 if self.races and race not in self.races:
                     continue
                 if self.start <= when < self.end:
-                    targets.append(Target(when - timedelta(minutes=self.lead), when, venue, race))
+                    found.append(Target(when - timedelta(minutes=self.lead), when, venue, race))
+            if found:
+                used += 1
+                targets.extend(found)
+        self.counts["venues"] = used
         targets.sort()
         self.counts["planned"] = len(targets)
         return targets
@@ -160,6 +168,7 @@ def main(argv=None):
     parser.add_argument("--date", help="YYYY-MM-DD（省略時は日本時間の今日）")
     parser.add_argument("--venues", help="場コードをカンマ区切りで（試し用）")
     parser.add_argument("--races", help="レース番号をカンマ区切りで（試し用）")
+    parser.add_argument("--max-venues", type=int, help="対象の残っている場を先頭からこの数だけ（試し用）")
     parser.add_argument("--run-id", default="local")
     parser.add_argument("--local-dir", help="R2 ではなく手元に保存する（試し用）")
     parser.add_argument("--skip-if-started", action="store_true",
@@ -181,7 +190,7 @@ def main(argv=None):
     store.put(marker, args.run_id.encode(), "text/plain")
 
     collector = Collector(store, pages.Fetcher(), day, at(day, first), at(day, last),
-                          venues, races, run_id=args.run_id)
+                          venues, races, run_id=args.run_id, max_venues=args.max_venues)
     started = jst_now()
     reason = None
     try:

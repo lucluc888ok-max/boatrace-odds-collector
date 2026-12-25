@@ -36,6 +36,10 @@ on:
         description: 'レース番号（試し用。例 1,2）。空欄なら全レース'
         type: string
         default: ''
+      max_venues:
+        description: '対象の残っている場を先頭から何場だけ取るか（試し用。空欄なら全部）'
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -76,6 +80,7 @@ jobs:
           END: ${{ inputs.end }}
           VENUES: ${{ inputs.venues }}
           RACES: ${{ inputs.races }}
+          MAX_VENUES: ${{ inputs.max_venues }}
           RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           args=(--window "$WINDOW" --run-id "$RUN_ID")
@@ -83,4 +88,5 @@ jobs:
           if [[ "$WINDOW" == custom ]]; then args+=(--start "$START" --end "$END"); fi
           if [[ -n "$VENUES" ]]; then args+=(--venues "$VENUES"); fi
           if [[ -n "$RACES" ]]; then args+=(--races "$RACES"); fi
+          if [[ -n "$MAX_VENUES" ]]; then args+=(--max-venues "$MAX_VENUES"); fi
           python3 -m collector.run "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
