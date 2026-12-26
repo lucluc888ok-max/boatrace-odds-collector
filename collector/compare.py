@@ -132,12 +132,16 @@ def run(store, turnmark_root, dates=None):
                 cancelled[f"ページの大きさ {'10KB未満' if size < 10_000 else ('50KB未満' if size < 50_000 else '50KB以上')}"] += 1
                 cancelled[f"表の数 {len(page.get('tables') or [])}"] += 1
                 cancelled[f"turnmark にオッズ {'あり' if has else 'なし'}"] += 1
+                cancelled[f"取得した時刻 {page.get('fetched_at', '')[11:13]}時台"] += 1
+                cancelled[f"取得した実行 {record.get('run_id', '').split('-')[0][-4:]}"] += 1
                 continue
             if theirs_race is None:
                 races["保存側だけにあるレース"] += 1
                 continue
             seen.add((str(int(venue)), str(number)))
             races["比べたレース"] += 1
+            fetched = ((record.get("pages") or {}).get("odds3t") or {}).get("fetched_at", "")
+            races[f"比べたレースの取得時刻 {fetched[11:13]}時台"] += 1
             ours, theirs = ours_values(record), turnmark_values(theirs_race)
             for item in ITEMS:
                 result[item][compare_values(ours[item], theirs[item])] += 1
