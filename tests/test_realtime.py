@@ -3,6 +3,7 @@ import json
 from datetime import date, datetime, timedelta, timezone
 
 from collector import pages, realtime, storage
+from tests.test_backfill import trio_page, win_place_page
 from tests.test_pages_storage import INDEX, TIMES, odds_page
 
 JST = timezone(timedelta(hours=9))
@@ -29,6 +30,10 @@ def site(clock):
             return INDEX.encode()
         if "racelist" in url:
             return odds_page().encode()
+        if "oddstf" in url:
+            return win_place_page().encode()
+        if "odds3f" in url:
+            return trio_page().encode()
         race = int(url.split("rno=")[1].split("&")[0])
         closed = clock.now() >= realtime.at(DAY, TIMES[race - 1])
         return odds_page(closed=closed).encode()
@@ -47,10 +52,16 @@ def test_takes_five_minutes_before_and_hands_over_the_rest(tmp_path):
     left = c.collect(c.plan())
     # 取る時刻（締切5分前）が11:00より前の 10:00・10:30・11:00 締切が担当。残り9レースは次の実行へ
     assert c.counts["this_run"] == 3 and left == 9
-    assert c.counts["before_deadline"] == 3 and c.counts["parsed"] == 3
+    # 1レースにつき3連単・単勝複勝・3連複の3ページ
+    assert c.counts["before_deadline"] == 9 and c.counts["parsed"] == 9
+    assert c.saved == {"odds3t": 3, "oddstf": 3, "odds3f": 3}
     record = json.loads((tmp_path / "realtime/odds3t/2026/12/25/12/01.json").read_text())
     assert record["timing"] == "締切前" and 4.9 < record["minutes_before_deadline"] <= 5.0
-    assert record["odds_count"] == 120
+    assert record["odds_count"] == 120 and record["kind"] == "odds3t"
+    win = json.loads((tmp_path / "realtime/oddstf/2026/12/25/12/01.json").read_text())
+    trio = json.loads((tmp_path / "realtime/odds3f/2026/12/25/12/01.json").read_text())
+    assert win["odds"]["win"]["1"] == "1.5" and win["timing"] == "締切前"
+    assert trio["odds_count"] == 20 and trio["minutes_before_deadline"] > 4.5
 
 
 def test_next_run_skips_saved_and_counts_missed(tmp_path):
@@ -61,13 +72,13 @@ def test_next_run_skips_saved_and_counts_missed(tmp_path):
     c2 = collector(tmp_path, clock, realtime.at(DAY, "16:00"))
     left = c2.collect(c2.plan())
     assert c2.counts["already_saved"] == 1               # 10:00 締切は前の実行で保存済み
-    assert c2.counts["after_deadline"] == 1              # 10:30 締切は締切後に取った
-    assert left == 0 and c2.counts["before_deadline"] == 10
+    assert c2.counts["after_deadline"] == 3              # 10:30 締切は締切後に取った
+    assert left == 0 and c2.counts["before_deadline"] == 30
 
 
 def test_log_has_only_counts(tmp_path):
     clock = Clock(9, 0)
     c = collector(tmp_path, clock, realtime.at(DAY, "10:20"))
     c.collect(c.plan())
-    text = realtime.log_counts(c.counts, c.fetcher.counts, None, True)
-    assert "12.3" not in text and "引き継ぐ: はい" in text
+    text = realtime.log_counts(c.counts, c.fetcher.counts, None, True, c.saved)
+    assert "12.3" not in text and "5.5" not in text and "保存 3連単" in text and "引き継ぐ: はい" in text
