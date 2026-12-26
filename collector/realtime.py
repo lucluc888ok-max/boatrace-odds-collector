@@ -22,6 +22,7 @@ PARSER_VERSION = 1
 LEAD_MINUTES = 5          # 締切の何分前に取るか
 GIVE_UP_AFTER = 10        # 締切からこの分数を過ぎたものは取りに行かない
 MAX_RUN = timedelta(hours=5, minutes=40)
+EARLIEST = "07:50"        # 前日分の取得（〜7:40）と重ならないよう、これより前は公式サイトに取りに行かない
 PROBE = 10                # 最初のこの件数でオッズが1件も読めなければ止める
 
 
@@ -160,6 +161,12 @@ def main(argv=None):
     day = now.date()
     length = timedelta(minutes=args.max_minutes) if args.max_minutes else MAX_RUN
     stop_at = min(now + length, at(day, "24:00"))
+    earliest = at(day, EARLIEST)
+    if now < earliest:
+        if stop_at <= earliest:
+            print("朝の開始時刻より前なので終わります")
+            return 0
+        time.sleep((earliest - now).total_seconds())
     store = LocalStore(args.local_dir) if args.local_dir else R2Store.from_env()
     venues = [v.strip() for v in args.venues.split(",")] if args.venues else None
     fetcher = pages.Fetcher()
