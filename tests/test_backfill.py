@@ -148,15 +148,28 @@ def test_resume_skips_saved_races_and_marks_day_done(tmp_path):
     assert b3.counts["days_skipped"] == 1 and seen3 == []                 # 完了した日は1ページも読まない
 
 
-def test_stops_on_time_and_cancelled_races_are_recorded(tmp_path):
+def test_cancelled_is_not_saved_and_many_in_a_row_stop(tmp_path):
     clock = Clock()
     fetcher = pages.Fetcher(download=lambda url: official(url, cancelled_race=2).encode(),
                             sleep=clock.sleep, clock=clock.mono)
-    b = backfill.Backfill(storage.LocalStore(tmp_path), fetcher, clock.t + timedelta(minutes=2),
+    b = backfill.Backfill(storage.LocalStore(tmp_path), fetcher, clock.t + timedelta(hours=5),
                           now=clock.now, venues=["01"])
+    b.run([DAY])
+    assert b.counts["cancelled"] == 1 and b.counts["races_saved"] == 11
+    assert not (tmp_path / "races/2026/12/25/01/02.json").exists()    # 次回取り直す
+    fetcher = pages.Fetcher(download=lambda url: (INDEX if "index?" in url else
+                                                  "<p>※ 該当レースは中止になりました。</p>").encode(),
+                            sleep=clock.sleep, clock=clock.mono)
+    b = backfill.Backfill(storage.LocalStore(tmp_path / "x"), fetcher, clock.t + timedelta(hours=5), now=clock.now)
+    with pytest.raises(pages.Stop):
+        b.run([DAY])
+    assert b.counts["cancelled"] == backfill.MAX_CANCELLED_IN_ROW
+
+
+def test_stops_on_time(tmp_path):
+    clock = Clock()
+    b, _ = job(tmp_path, clock, stop_at=clock.t + timedelta(minutes=2), venues=["01"])
     assert b.run([DAY]) == "時間切れ"
-    saved = json.loads((tmp_path / "races/2026/12/25/01/02.json").read_text())
-    assert saved["status"] == "cancelled" and b.counts["cancelled"] == 1
 
 
 def test_probe_stops_when_trifecta_cannot_be_read(tmp_path):

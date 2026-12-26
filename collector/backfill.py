@@ -20,6 +20,7 @@ PARSER_VERSION = 1
 KINDS = ("odds3t", "odds3f", "oddstf", "beforeinfo")
 RACES = range(1, 13)
 PROBE = 5   # 最初のこの件数のレースで3連単が1件も読めなければ止める
+MAX_CANCELLED_IN_ROW = 5
 # 読み取りの出来を、中身を出さずに件数だけで確かめるための項目（各レースで条件を満たせば1）
 QUALITY = ("3連単120通り", "3連複20通り", "単勝6艇", "複勝6艇", "締切時刻", "締切時オッズ表示",
            "直前6艇", "展示タイム6艇", "チルト6艇", "スタート展示6艇", "気象（風速・波高）")
@@ -95,6 +96,7 @@ class Backfill:
         self.counts = {"days_done": 0, "days_skipped": 0, "races_saved": 0, "races_skipped": 0,
                        "races_incomplete": 0, "cancelled": 0, "trifecta_empty": 0, "pages_empty": 0}
         self.quality = {name: 0 for name in QUALITY}
+        self.cancelled_in_row = 0
 
     def time_left(self):
         return self.now() < self.stop_at - timedelta(minutes=1)
@@ -154,12 +156,17 @@ class Backfill:
                 return False
             record["pages"][kind] = entry
             if entry["status"] == "cancelled":
+                # 公式サイトが一時的に「中止」のページを返すことがあったため、中止はすぐ確定させない。
+                # 保存せずに次回の起動で取り直す。続けて出たら、サイトの様子がおかしいとみなして止める。
                 self.counts["cancelled"] += 1
-                record["status"] = "cancelled"
-                break
+                self.cancelled_in_row += 1
+                if self.cancelled_in_row >= MAX_CANCELLED_IN_ROW:
+                    raise pages.Stop(f"「中止」が{MAX_CANCELLED_IN_ROW}レース続いたので止めました")
+                return False
             if entry["status"] == "empty":
                 self.counts["pages_empty"] += 1
         else:
+            self.cancelled_in_row = 0
             record["status"] = "ok"
             if record["pages"]["odds3t"]["status"] != "ok":
                 self.counts["trifecta_empty"] += 1
@@ -210,7 +217,7 @@ def log_quality(quality, saved):
 def log_counts(counts, fetcher_counts, stopped):
     lines = [f"日: 完了 {counts['days_done']} / 取得済みで飛ばした {counts['days_skipped']}",
              f"レース: 保存 {counts['races_saved']} / 取得済み {counts['races_skipped']} / "
-             f"未完了 {counts['races_incomplete']} / 中止 {counts['cancelled']}",
+             f"未完了 {counts['races_incomplete']} / 中止の表示（保存せず次回取り直し） {counts['cancelled']}",
              f"3連単が読めない {counts['trifecta_empty']} / 中身が空のページ {counts['pages_empty']}",
              f"アクセス {fetcher_counts['pages']} ページ（エラー {fetcher_counts['errors']}）"]
     if stopped:
@@ -220,8 +227,9 @@ def log_counts(counts, fetcher_counts, stopped):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--from", dest="first", required=True, help="YYYY-MM-DD")
-    parser.add_argument("--to", dest="last", required=True, help="YYYY-MM-DD")
+    parser.add_argument("--from", dest="first", help="YYYY-MM-DD")
+    parser.add_argument("--to", dest="last", help="YYYY-MM-DD")
+    parser.add_argument("--recent-days", type=int, help="昨日までの直近この日数を取る（毎晩の取得用）")
     parser.add_argument("--skip-months", default="", help="除く月 YYYY-MM をカンマ区切りで")
     parser.add_argument("--venues", help="場コードをカンマ区切りで（試し用）")
     parser.add_argument("--max-races", type=int, help="保存するレース数の上限（試し用）")
@@ -239,7 +247,14 @@ def main(argv=None):
     stop_at = min(end, now + MAX_RUN)
     print(f"ページの間隔: {interval:.0f}秒以上")
     store = LocalStore(args.local_dir) if args.local_dir else R2Store.from_env()
-    days = list(date_range(date.fromisoformat(args.first), date.fromisoformat(args.last),
+    if args.recent_days:
+        yesterday = now.date() - timedelta(days=1)
+        first, last = yesterday - timedelta(days=args.recent_days - 1), yesterday
+    elif args.first and args.last:
+        first, last = date.fromisoformat(args.first), date.fromisoformat(args.last)
+    else:
+        parser.error("--from と --to、または --recent-days が必要です")
+    days = list(date_range(first, last,
                            {m.strip() for m in args.skip_months.split(",") if m.strip()}))
     venues = [v.strip() for v in args.venues.split(",")] if args.venues else None
     fetcher = pages.Fetcher(interval=interval)

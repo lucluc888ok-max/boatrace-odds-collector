@@ -1,0 +1,55 @@
+name: 締切5分前のオッズ
+
+# その日のレースの3連単オッズを、締切の約5分前に1回ずつ取る。
+# GitHub の時刻指定の起動は遅れるので、1回の実行の終わりに次の実行を自分で起動して引き継ぎ、
+# 朝から最終レースまで途切れずに動く。
+# 毎日の自動開始（時刻指定の起動）は、1日分の試しの結果を確認してから追加する。
+on:
+  workflow_dispatch:
+    inputs:
+      venues:
+        description: '場コード（試し用。例 12）。空欄なら全場'
+        type: string
+        default: ''
+      max_minutes:
+        description: 'この実行の長さ（分、試し用）。入れると次の実行には引き継がない'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: realtime
+  cancel-in-progress: false
+
+jobs:
+  realtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: 取得（ログには件数だけを出す）
+        id: collect
+        shell: bash
+        env:
+          ODDS_R2_ACCESS_KEY_ID: ${{ secrets.ODDS_R2_ACCESS_KEY_ID }}
+          ODDS_R2_SECRET_ACCESS_KEY: ${{ secrets.ODDS_R2_SECRET_ACCESS_KEY }}
+          ODDS_R2_ENDPOINT_URL: ${{ secrets.ODDS_R2_ENDPOINT_URL }}
+          ODDS_R2_BUCKET: ${{ secrets.ODDS_R2_BUCKET }}
+          VENUES: ${{ inputs.venues }}
+          MAX_MINUTES: ${{ inputs.max_minutes }}
+          RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          args=(--run-id "$RUN_ID")
+          if [[ -n "$VENUES" ]]; then args+=(--venues "$VENUES"); fi
+          if [[ -n "$MAX_MINUTES" ]]; then args+=(--max-minutes "$MAX_MINUTES"); fi
+          python3 -m collector.realtime "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: 次の実行に引き継ぐ
+        if: steps.collect.outputs.continue == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run realtime.yml --repo "$GITHUB_REPOSITORY" --ref main
