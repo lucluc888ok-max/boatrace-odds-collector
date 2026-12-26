@@ -7,7 +7,8 @@ import os
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.error import HTTPError
-from urllib.parse import quote, urlsplit
+from urllib.parse import parse_qsl, quote, urlsplit
+from xml.etree import ElementTree
 from urllib.request import Request, urlopen
 
 REGION = "auto"
@@ -32,7 +33,7 @@ def signed_headers(method, url, body, access_key, secret_key, now=None, extra=No
     headers.update({k.lower(): v for k, v in (extra or {}).items()})
     names = sorted(headers)
     canonical = "\n".join([
-        method, quote(parts.path or "/", safe="/-_.~"), parts.query,
+        method, quote(parts.path or "/", safe="/-_.~"), canonical_query(parts.query),
         "".join(f"{name}:{headers[name].strip()}\n" for name in names),
         ";".join(names), payload_hash,
     ])
@@ -43,6 +44,11 @@ def signed_headers(method, url, body, access_key, secret_key, now=None, extra=No
     headers["authorization"] = (f"AWS4-HMAC-SHA256 Credential={access_key}/{scope}, "
                                 f"SignedHeaders={';'.join(names)}, Signature={signature}")
     return headers
+
+
+def canonical_query(query):
+    pairs = sorted(parse_qsl(query, keep_blank_values=True))
+    return "&".join(f"{quote(k, safe='-_.~')}={quote(v, safe='-_.~')}" for k, v in pairs)
 
 
 class R2Store:
@@ -57,8 +63,10 @@ class R2Store:
         return cls(os.environ.get("ODDS_R2_ENDPOINT_URL"), os.environ.get("ODDS_R2_BUCKET"),
                    os.environ.get("ODDS_R2_ACCESS_KEY_ID"), os.environ.get("ODDS_R2_SECRET_ACCESS_KEY"))
 
-    def _request(self, method, key, body=b"", content_type=None):
+    def _request(self, method, key, body=b"", content_type=None, query="", read=False):
         url = f"{self.base}/{quote(key, safe='/-_.~=')}"
+        if query:
+            url += "?" + canonical_query(query)
         extra = {"content-type": content_type} if content_type else None
         headers = signed_headers(method, url, body, self.access_key, self.secret_key, extra=extra)
         headers.pop("host")
@@ -66,7 +74,7 @@ class R2Store:
         for attempt in range(3):
             try:
                 with self.opener(request, timeout=30) as response:
-                    return response.status
+                    return response.read() if read else response.status
             except HTTPError as error:
                 if method == "HEAD" and error.code == 404:
                     return 404
@@ -85,6 +93,24 @@ class R2Store:
     def exists(self, key):
         return self._request("HEAD", key) == 200
 
+    def get(self, key):
+        return self._request("GET", key, read=True)
+
+    def list(self, prefix):
+        """prefix で始まるキーを全部返す（ListObjectsV2）。"""
+        keys, token = [], None
+        namespace = "{http://s3.amazonaws.com/doc/2006-03-01/}"
+        while True:
+            query = f"list-type=2&prefix={quote(prefix, safe='')}"
+            if token:
+                query += f"&continuation-token={quote(token, safe='')}"
+            root = ElementTree.fromstring(self._request("GET", "", query=query, read=True))
+            keys += [node.text for node in root.iter(f"{namespace}Key")]
+            truncated = root.findtext(f"{namespace}IsTruncated") == "true"
+            token = root.findtext(f"{namespace}NextContinuationToken")
+            if not truncated or not token:
+                return keys
+
 
 class LocalStore:
     """テストと手元の確認用。"""
@@ -99,3 +125,10 @@ class LocalStore:
 
     def exists(self, key):
         return (self.root / key).exists()
+
+    def get(self, key):
+        return (self.root / key).read_bytes()
+
+    def list(self, prefix):
+        return sorted(str(p.relative_to(self.root)) for p in self.root.rglob("*")
+                      if p.is_file() and str(p.relative_to(self.root)).startswith(prefix))

@@ -1,0 +1,40 @@
+name: turnmark との突き合わせ
+
+# 保存先は読むだけで、書き換えない。ログには件数だけを出す。
+on:
+  workflow_dispatch:
+    inputs:
+      dates:
+        description: '比べる日 YYYY-MM-DD をカンマ区切りで（空欄なら保存済みの全部）'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: compare
+  cancel-in-progress: false
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: turnmark の公開データを取得（gh-pages を1回だけ clone）
+        run: git clone --quiet --depth 1 --single-branch --branch gh-pages https://github.com/turnmark/api "$RUNNER_TEMP/turnmark"
+      - name: 突き合わせ（件数だけを出す）
+        shell: bash
+        env:
+          ODDS_R2_ACCESS_KEY_ID: ${{ secrets.ODDS_R2_ACCESS_KEY_ID }}
+          ODDS_R2_SECRET_ACCESS_KEY: ${{ secrets.ODDS_R2_SECRET_ACCESS_KEY }}
+          ODDS_R2_ENDPOINT_URL: ${{ secrets.ODDS_R2_ENDPOINT_URL }}
+          ODDS_R2_BUCKET: ${{ secrets.ODDS_R2_BUCKET }}
+          DATES: ${{ inputs.dates }}
+        run: |
+          args=(--turnmark "$RUNNER_TEMP/turnmark")
+          if [[ -n "$DATES" ]]; then args+=(--dates "$DATES"); fi
+          python3 -m collector.compare "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
