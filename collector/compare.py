@@ -108,6 +108,7 @@ def run(store, turnmark_root, dates=None):
     finished = {k.split("/", 1)[1][:-5].replace("/", "-") for k in store.list("days/") if k.endswith(".json")}
     result = {item: Counter() for item in ITEMS}
     races = Counter()
+    cancelled = Counter()
     for day in sorted(by_day):
         path = Path(turnmark_root) / "docs/v1" / day[:4] / f"{day.replace('-', '')}.json"
         stadiums = {}
@@ -119,10 +120,19 @@ def run(store, turnmark_root, dates=None):
         for venue, number, key in by_day[day]:
             record = json.loads(store.get(key))
             races["保存側のレース"] += 1
+            theirs_race = ((stadiums.get(str(int(venue))) or {}).get("races") or {}).get(str(number))
             if record.get("status") == "cancelled":
                 races["保存側で中止"] += 1
+                kind = list(record["pages"])[-1]
+                page = record["pages"][kind]
+                size = page.get("bytes") or 0
+                has = bool(theirs_race and (theirs_race.get("odds") or {}).get("trifecta"))
+                cancelled[f"日 {day}"] += 1
+                cancelled[f"中止と判定したページ {kind}"] += 1
+                cancelled[f"ページの大きさ {'10KB未満' if size < 10_000 else ('50KB未満' if size < 50_000 else '50KB以上')}"] += 1
+                cancelled[f"表の数 {len(page.get('tables') or [])}"] += 1
+                cancelled[f"turnmark にオッズ {'あり' if has else 'なし'}"] += 1
                 continue
-            theirs_race = ((stadiums.get(str(int(venue))) or {}).get("races") or {}).get(str(number))
             if theirs_race is None:
                 races["保存側だけにあるレース"] += 1
                 continue
@@ -136,11 +146,13 @@ def run(store, turnmark_root, dates=None):
                 for number in (data.get("races") or {}):
                     if (venue, number) not in seen:
                         races["turnmark側だけにあるレース（取り終えた日）"] += 1
-    return races, result
+    return races, result, cancelled
 
 
-def report(races, result):
+def report(races, result, cancelled=None):
     lines = ["レース: " + " / ".join(f"{k} {v}" for k, v in races.items())]
+    if cancelled:
+        lines.append("中止と判定したレースの内訳: " + " / ".join(f"{k} {v}" for k, v in sorted(cancelled.items())))
     for item in ITEMS:
         counts = result[item]
         lines.append(f"{item}: " + " / ".join(f"{k} {v}" for k, v in sorted(counts.items(), key=lambda x: -x[1])))
@@ -156,11 +168,11 @@ def main(argv=None):
     store = LocalStore(args.local_dir) if args.local_dir else R2Store.from_env()
     dates = {d.strip() for d in args.dates.split(",")} if args.dates else None
     try:
-        races, result = run(store, args.turnmark, dates)
+        races, result, cancelled = run(store, args.turnmark, dates)
     except StorageError as error:
         print(f"保存先エラー: {error}")
         return 1
-    print(report(races, result))
+    print(report(races, result, cancelled))
     return 0
 
 

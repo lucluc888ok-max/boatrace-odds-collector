@@ -49,7 +49,7 @@ def write_turnmark(root, races):
 def test_everything_matches(tmp_path):
     store = saved_store(tmp_path)
     write_turnmark(tmp_path / "tm", {"1": turnmark_race(), "2": turnmark_race()})
-    races, result = compare.run(store, tmp_path / "tm")
+    races, result, _ = compare.run(store, tmp_path / "tm")
     assert races["比べたレース"] == 2
     for item in compare.ITEMS:
         assert result[item] == {"一致": 2}, item
@@ -58,7 +58,7 @@ def test_everything_matches(tmp_path):
 def test_differences_are_classified_without_values(tmp_path):
     store = saved_store(tmp_path)
     write_turnmark(tmp_path / "tm", {"1": turnmark_race(tri=12.4, wind=5, tilt=0.0), "3": turnmark_race()})
-    races, result = compare.run(store, tmp_path / "tm")
+    races, result, _ = compare.run(store, tmp_path / "tm")
     assert races["比べたレース"] == 1 and races["保存側だけにあるレース"] == 1
     assert result["3連単"] == {"違い: 大半の値（最大の差 0.1以下）": 1}
     assert result["風速"] == {"違い: 大半の値（最大の差 1より大きい）": 1}
@@ -70,7 +70,7 @@ def test_differences_are_classified_without_values(tmp_path):
 def test_missing_turnmark_day_is_counted(tmp_path):
     store = saved_store(tmp_path)
     (tmp_path / "tm").mkdir()
-    races, _ = compare.run(store, tmp_path / "tm")
+    races, _, _ = compare.run(store, tmp_path / "tm")
     assert races["turnmark にその日のファイルがない（レース数）"] == 2
 
 
