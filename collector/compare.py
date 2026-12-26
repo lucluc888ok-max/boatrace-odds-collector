@@ -9,6 +9,7 @@ import json
 import re
 import sys
 from collections import Counter, defaultdict
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from .storage import LocalStore, R2Store, StorageError
@@ -167,10 +168,14 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--turnmark", required=True, help="turnmark の gh-pages を clone した場所")
     parser.add_argument("--dates", help="比べる日 YYYY-MM-DD をカンマ区切りで（省略時は保存済みの全部）")
+    parser.add_argument("--recent-days", type=int, help="昨日までの直近この日数だけ比べる（毎日の確認用）")
     parser.add_argument("--local-dir")
     args = parser.parse_args(argv)
     store = LocalStore(args.local_dir) if args.local_dir else R2Store.from_env()
     dates = {d.strip() for d in args.dates.split(",")} if args.dates else None
+    if args.recent_days:
+        today = datetime.now(timezone(timedelta(hours=9))).date()
+        dates = {(today - timedelta(days=n)).isoformat() for n in range(1, args.recent_days + 1)}
     try:
         races, result, cancelled = run(store, args.turnmark, dates)
     except StorageError as error:

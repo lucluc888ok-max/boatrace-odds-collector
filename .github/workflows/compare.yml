@@ -1,7 +1,10 @@
 name: turnmark との突き合わせ
 
 # 保存先は読むだけで、書き換えない。ログには件数だけを出す。
+# 毎日、自前で取った直近4日分と turnmark を比べる（turnmark は翌日の朝〜昼に更新される）。
 on:
+  schedule:
+    - cron: '17 5 * * *'  # 14:17
   workflow_dispatch:
     inputs:
       dates:
@@ -36,5 +39,6 @@ jobs:
           DATES: ${{ inputs.dates }}
         run: |
           args=(--turnmark "$RUNNER_TEMP/turnmark")
-          if [[ -n "$DATES" ]]; then args+=(--dates "$DATES"); fi
+          if [[ -n "$DATES" ]]; then args+=(--dates "$DATES")
+          elif [[ "${{ github.event_name }}" == schedule ]]; then args+=(--recent-days 4); fi
           python3 -m collector.compare "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
