@@ -120,7 +120,7 @@ def test_takes_all_kinds_again_two_minutes_before(tmp_path):
             assert read(tmp_path, "realtime", kind, race)["minutes_before_deadline"] > 4.5
     both = read(tmp_path, "realtime2min", "odds2tf", 1)["odds"]
     assert both["exacta"]["1-2"] == "12.0" and both["quinella"]["1=2"] == "1.2"
-    assert "締切2分前 保存 10" in realtime.log_counts(c.counts, c.fetcher.counts, None, True, c.saved, c.late)
+    assert "締切2分前 保存 10" in realtime.log_counts(c.counts, c.fetcher.counts, None, True, c.saved, c.late, c.page_seconds)
 
 
 def test_handover_between_five_and_two_minutes_before(tmp_path):
@@ -135,17 +135,19 @@ def test_handover_between_five_and_two_minutes_before(tmp_path):
     assert c2.late["saved"] == 5 and c2.late["before_deadline"] == 5
 
 
-def test_two_minute_pages_go_first_when_races_overlap(tmp_path):
-    """3分後に締切のレースが重なっても、締切の近い2分前の分が先になる。"""
+def test_order_when_races_overlap(tmp_path):
+    """3分後に締切のレースが重なっても、2分前の単勝複勝・拡連複、5分前の全種類、2分前の残りの順になる。"""
     clock = Clock(9, 0)
     c = collector(tmp_path, clock, realtime.at(DAY, "10:20"))
     seen = []
-    c.fetch_one = lambda target, key, kind, late=False: (seen.append((target.race, late)), clock.sleep(4))
+    c.fetch_one = lambda target, key, kind, late=False: (seen.append((target.race, late, kind)), clock.sleep(4))
     at = lambda t: realtime.at(DAY, t)  # noqa: E731
     five = timedelta(minutes=5)
     targets = [realtime.Target(at(t) - five, at(t), "12", n) for n, t in ((1, "10:00"), (2, "10:03"))]
     c.collect(targets)
-    assert seen == [(1, False)] * 5 + [(1, True)] * 5 + [(2, False)] * 5 + [(2, True)] * 5
+    first, rest = [(1, True, k) for k in ("oddstf", "oddsk")], [(1, True, k) for k in ("odds2tf", "odds3f", "odds3t")]
+    assert seen[5:15] == first + [(2, False, k) for k in realtime.KINDS] + rest
+    assert len(seen) == 20
 
 
 def test_two_minute_pages_are_not_taken_after_deadline(tmp_path):
@@ -163,5 +165,5 @@ def test_after_handover_upcoming_race_goes_before_past_ones(tmp_path):
     fetch = c.fetch_one
     c.fetch_one = lambda t, key, kind, late=False: (seen.append((t.race, late)), fetch(t, key, kind, late))
     c.collect(c.plan())
-    assert seen[:10] == [(12, True)] * 5 + [(12, False)] * 5
+    assert seen[:10] == [(12, True)] * 2 + [(12, False)] * 5 + [(12, True)] * 3
     assert c.counts["missed"] == 11 and c.late["missed"] == 11
