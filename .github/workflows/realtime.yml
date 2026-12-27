@@ -37,6 +37,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - run: python3 -m pip install --quiet beautifulsoup4==4.12.3
       - name: 取得（ログには件数だけを出す）
         id: collect
         shell: bash
