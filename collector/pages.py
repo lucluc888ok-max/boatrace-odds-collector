@@ -14,8 +14,8 @@ MAX_ERRORS_IN_ROW = 5       # 続けて失敗したら止める回数
 MAX_PAGE = 2 * 1024 * 1024
 USER_AGENT = "boatrace-odds-collector (personal research; low frequency)"
 VENUE = re.compile(r"0[1-9]|1[0-9]|2[0-4]")
-# 3連単、3連複、単勝・複勝、拡連複、直前情報（出走表は締切時刻の確認用）
-PAGE_KINDS = ("odds3t", "odds3f", "oddstf", "oddsk", "beforeinfo", "racelist")
+# 3連単、3連複、単勝・複勝、拡連複、2連単・2連複、直前情報（出走表は締切時刻の確認用）
+PAGE_KINDS = ("odds3t", "odds3f", "oddstf", "oddsk", "odds2tf", "beforeinfo", "racelist")
 
 
 class Stop(Exception):
