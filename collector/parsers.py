@@ -1,4 +1,4 @@
-"""3連複・単勝複勝・直前情報のページを読む。ページそのものは残さず、読み取った値と表の文字だけを残す。"""
+"""3連複・単勝複勝・拡連複・直前情報のページを読む。ページそのものは残さず、読み取った値と表の文字だけを残す。"""
 from __future__ import annotations
 
 import re
@@ -91,6 +91,29 @@ def parse_win_place(soup):
             if values and all(values):
                 place[_clean(tds[0].get_text())] = values
     return {"win": win, "place": place} if win or place else {}
+
+
+def parse_wide(soup):
+    """拡連複 {"1=2": ["下限", "上限"]}。
+
+    列は1番目の艇（1〜6）、行は2番目の艇（2〜6）で、1マスは (2番目の艇, 倍率) の2セル。
+    1番目 < 2番目 でないマスは空欄。形が想定と違えば空にする。
+    """
+    for block in soup.select("div.table1"):
+        rows = [tr.select("td") for tr in block.select("table > tbody > tr")]
+        if len(rows) != 5 or any(len(tds) != 12 for tds in rows):
+            continue
+        quotes = {}
+        for second, tds in enumerate(rows, 2):
+            for first in range(1, second):
+                lane, odds = tds[2 * first - 2], tds[2 * first - 1]
+                if _number(lane.get_text()) != str(second):
+                    return {}
+                values = [_number(part) for part in odds.get_text().split("-")]
+                if len(values) == 2 and all(values):
+                    quotes[f"{first}={second}"] = values
+        return quotes
+    return {}
 
 
 def _unit(text, suffix):

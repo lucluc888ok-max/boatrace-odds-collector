@@ -36,6 +36,18 @@ def win_place_page():
     return unit.format(win) + unit.format(place)
 
 
+def wide_page(value=lambda a, b: f"{a}.{b}-{b}.{a}"):
+    """拡連複: 行が2番目の艇、列が1番目の艇。1マスは (2番目の艇, 下限-上限) の2セル。"""
+    head = "".join(f'<th class="is-boatColor{a}">{a}</th><th>選手{a}</th>' for a in range(1, 7))
+    rows = []
+    for b in range(2, 7):
+        cells = "".join(f'<td class="is-boatColor{b}">{b}</td><td class="oddsPoint">{value(a, b)}</td>' if a < b
+                        else '<td class="is-disabled"></td><td class="is-disabled"></td>' for a in range(1, 7))
+        rows.append(f"<tr>{cells}</tr>")
+    return ('<div class="table1"><table><tbody><tr><td>x</td></tr></tbody></table></div>'
+            f'<div class="table1"><table><thead><tr>{head}</tr></thead><tbody>{"".join(rows)}</tbody></table></div>')
+
+
 def before_page():
     boats = ""
     for n in range(1, 7):
@@ -74,6 +86,17 @@ def test_parse_trio_win_place_and_beforeinfo():
     assert parsers.tables_text(parsers.soup_of(win_place_page()))[0][0] == ["1", "選手1", "1.5"]
     assert parsers.parse_trio(parsers.soup_of("<p></p>")) == {}
     assert parsers.cancelled(parsers.soup_of("<p>※ 該当レースは中止になりました。</p>"))
+
+
+def test_parse_wide():
+    wide = parsers.parse_wide(parsers.soup_of(wide_page()))
+    assert len(wide) == 15 and wide["1=2"] == ["1.2", "2.1"] and wide["3=5"] == ["3.5", "5.3"]
+    # 欠場した艇を含むマスだけが抜ける
+    absent = parsers.parse_wide(parsers.soup_of(wide_page(lambda a, b: "欠場" if 4 in (a, b) else "1.0-1.5")))
+    assert len(absent) == 10 and not any("4" in key for key in absent)
+    # ほかの券種のページを読んでも、拡連複として保存しない
+    assert parsers.parse_wide(parsers.soup_of(trio_page())) == {}
+    assert parsers.parse_wide(parsers.soup_of(win_place_page())) == {}
 
 
 def official(url, cancelled_race=None):
