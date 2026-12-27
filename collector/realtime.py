@@ -27,6 +27,7 @@ KINDS = ("odds3t", "oddstf", "odds3f", "oddsk", "odds2tf")   # 取る順番
 NAMES = {"odds3t": "3連単", "oddstf": "単勝複勝", "odds3f": "3連複", "oddsk": "拡連複", "odds2tf": "2連単2連複"}
 ENOUGH = {"odds3t": 100, "oddstf": 4, "odds3f": 10, "oddsk": 6, "odds2tf": 12}  # これ以上読めたら「読めた」
 LATE_KINDS = ("oddstf", "oddsk", "odds2tf", "odds3f", "odds3t")   # 締切2分前に取る順番
+LATE_FIRST = ("oddstf", "oddsk")  # 締切2分前のうち、5分前の分より先に取るもの（残りは5分前の分の後）
 LEAD_MINUTES = 5          # 締切の何分前に取るか
 LATE_LEAD = 2             # 2回目は締切の何分前に取るか
 GIVE_UP_AFTER = 10        # 締切からこの分数を過ぎたものは取りに行かない
@@ -81,6 +82,7 @@ class Collector:
                        "parsed": 0, "before_deadline": 0, "after_deadline": 0, "missed": 0,
                        "unreadable": 0, "page_errors": 0, "left_for_next_run": 0}
         self.saved = {kind: 0 for kind in KINDS}
+        self.page_seconds = []     # 1ページにかかった秒数（待ち時間を含む）
         self.late = {"saved": 0, "before_deadline": 0, "after_deadline": 0, "unreadable": 0, "missed": 0}
 
     def plan(self):
@@ -109,7 +111,7 @@ class Collector:
         """この実行の時間内に取る分を取り、残りの件数を返す。
 
         締切5分前（全種類）と締切2分前（全種類）を1ページずつ順に取る。
-        同時に待っているときは、締切が近い2分前の分を先に取る。
+        同時に待っているときは、2分前の単勝複勝・拡連複、5分前の全種類、2分前の残りの順に取る。
         """
         gap = timedelta(minutes=self.lead - LATE_LEAD)
         left = [t for t in targets if t.fetch_at >= self.stop_at]
@@ -137,7 +139,8 @@ class Collector:
             while jobs and jobs[0][0] <= now:
                 job = jobs.pop(0)
                 # 締切を過ぎたレースの確認は後回しにして、今から締切を迎えるレースを先に取る
-                heapq.heappush(waiting, (now > job[5].deadline, job[1], job[0], *job[2:4], job))
+                rank = 1 if job[1] == 1 else 0 if job[4] in LATE_FIRST else 2
+                heapq.heappush(waiting, (now > job[5].deadline, rank, job[0], *job[2:4], job))
             if not waiting:
                 continue
             job = heapq.heappop(waiting)[-1]
@@ -173,8 +176,10 @@ class Collector:
 
     def fetch_one(self, target, key, kind="odds3t", late=False):
         url = pages.page_url(kind, self.day, target.venue, target.race)
+        asked_at = self.now()
         body = self.fetcher.get(url)
         fetched_at = self.now()
+        self.page_seconds.append((fetched_at - asked_at).total_seconds())
         if body is None:
             self.counts["page_errors"] += 1
             return
@@ -217,7 +222,7 @@ class Collector:
             self.sleep(remaining)
 
 
-def log_counts(counts, fetcher_counts, stopped, continue_next, saved=None, late=None):
+def log_counts(counts, fetcher_counts, stopped, continue_next, saved=None, late=None, seconds=None):
     c = counts
     lines = [f"開催場 {c['venues']} / 今日の予定 {c['planned_today']} / この実行の担当 {c['this_run']}"
              f" / 次の実行へ {c['left_for_next_run']}",
@@ -227,6 +232,7 @@ def log_counts(counts, fetcher_counts, stopped, continue_next, saved=None, late=
              "保存 " + " / ".join(f"{NAMES[k]} {v}" for k, v in (saved or {}).items()),
              *([f"締切2分前 保存 {late['saved']}（締切前 {late['before_deadline']}・締切後 {late['after_deadline']}）"
                 f" / 読めない {late['unreadable']} / 間に合わず {late['missed']} レース"] if late else []),
+             *([f"1ページ平均 {sum(seconds) / len(seconds):.1f} 秒 / 最長 {max(seconds):.1f} 秒"] if seconds else []),
              f"アクセス {fetcher_counts['pages']} ページ / 次の実行に引き継ぐ: {'はい' if continue_next else 'いいえ'}"]
     if stopped:
         lines.append(f"停止: {stopped}")
@@ -265,7 +271,7 @@ def main(argv=None):
     except StorageError as error:
         stopped, code = f"保存エラー: {error}", 1
     continue_next = bool(left) and code == 0 and not args.max_minutes
-    print(log_counts(collector.counts, fetcher.counts, stopped, continue_next, collector.saved, collector.late))
+    print(log_counts(collector.counts, fetcher.counts, stopped, continue_next, collector.saved, collector.late, collector.page_seconds))
     if output := os.environ.get("GITHUB_OUTPUT"):
         with open(output, "a", encoding="utf-8") as handle:
             handle.write(f"continue={'yes' if continue_next else 'no'}\n")
