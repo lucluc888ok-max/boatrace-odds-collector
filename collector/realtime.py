@@ -1,6 +1,6 @@
-"""その日のレースの3連単・単勝複勝・3連複のオッズを、締切の約5分前に1回ずつ取って保存する。
+"""その日のレースの3連単・単勝複勝・3連複・拡連複のオッズを、締切の約5分前に1回ずつ取って保存する。
 
-3連単を先に取り、続けて単勝複勝、3連複の順に取る（1ページごとに3秒以上空ける）。
+3連単を先に取り、続けて単勝複勝、3連複、拡連複の順に取る（1ページごとに3秒以上空ける）。
 
 GitHub の時刻指定の起動は遅れるので、1回の実行（最長約5時間40分）の終わりに次の実行へ引き継ぎ、
 朝から最終レースまで途切れずに動く。ページそのものは保存せず、読み取った値だけを保存する。
@@ -20,10 +20,10 @@ from . import pages, parsers
 from .storage import LocalStore, R2Store, StorageError
 
 JST = timezone(timedelta(hours=9))
-PARSER_VERSION = 2
-KINDS = ("odds3t", "oddstf", "odds3f")   # 取る順番
-NAMES = {"odds3t": "3連単", "oddstf": "単勝複勝", "odds3f": "3連複"}
-ENOUGH = {"odds3t": 100, "oddstf": 4, "odds3f": 10}  # これ以上読めたら「読めた」
+PARSER_VERSION = 3
+KINDS = ("odds3t", "oddstf", "odds3f", "oddsk")   # 取る順番
+NAMES = {"odds3t": "3連単", "oddstf": "単勝複勝", "odds3f": "3連複", "oddsk": "拡連複"}
+ENOUGH = {"odds3t": 100, "oddstf": 4, "odds3f": 10, "oddsk": 6}  # これ以上読めたら「読めた」
 LEAD_MINUTES = 5          # 締切の何分前に取るか
 GIVE_UP_AFTER = 10        # 締切からこの分数を過ぎたものは取りに行かない
 MAX_RUN = timedelta(hours=5, minutes=40)
@@ -61,7 +61,7 @@ def read_odds(kind, html):
     if kind == "oddstf":
         data = parsers.parse_win_place(soup)
         return data, len(data.get("win", {}))
-    data = parsers.parse_trio(soup)
+    data = parsers.parse_trio(soup) if kind == "odds3f" else parsers.parse_wide(soup)
     return data, len(data)
 
 
@@ -149,6 +149,9 @@ class Collector:
             "odds": odds, "odds_count": count, "source_url": url, "parser_version": PARSER_VERSION,
             "run_id": self.run_id,
         }
+        if kind == "oddsk" and count < ENOUGH[kind]:
+            # 読み取れなかったときに後から読み直せるよう、表の文字だけを残す
+            record["tables"] = parsers.tables_text(parsers.soup_of(html))
         self.store.put(key, json.dumps(record, ensure_ascii=False).encode(), "application/json")
         self.saved[kind] += 1
 
