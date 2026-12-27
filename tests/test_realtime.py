@@ -100,3 +100,65 @@ def test_unreadable_wide_page_keeps_table_text_and_other_odds(tmp_path):
     assert c.counts["parsed"] == 3 and c.counts["unreadable"] == 1
     wide = json.loads((tmp_path / "realtime/oddsk/2026/12/25/12/01.json").read_text())
     assert wide["odds_count"] == 0 and wide["tables"]
+
+
+def read(tmp_path, folder, kind, race):
+    return json.loads((tmp_path / f"{folder}/{kind}/2026/12/25/12/{race:02d}.json").read_text())
+
+
+def test_takes_win_and_wide_again_two_minutes_before(tmp_path):
+    clock = Clock(9, 0)
+    c = collector(tmp_path, clock, realtime.at(DAY, "10:45"))
+    c.collect(c.plan())
+    assert c.late == {"saved": 4, "before_deadline": 4, "after_deadline": 0, "unreadable": 0, "missed": 0}
+    for race in (1, 2):
+        for kind in ("oddstf", "oddsk"):
+            late = read(tmp_path, "realtime2min", kind, race)
+            assert 1.8 < late["minutes_before_deadline"] <= 2.0 and late["lead_minutes"] == 2
+            assert read(tmp_path, "realtime", kind, race)["minutes_before_deadline"] > 4.5
+    assert not (tmp_path / "realtime2min/odds3t").exists()
+    assert "締切2分前 保存 4" in realtime.log_counts(c.counts, c.fetcher.counts, None, True, c.saved, c.late)
+
+
+def test_handover_between_five_and_two_minutes_before(tmp_path):
+    clock = Clock(9, 0)
+    c = collector(tmp_path, clock, realtime.at(DAY, "15:26"))    # 最終 15:30 の5分前は取り、2分前は残る
+    left = c.collect(c.plan())
+    assert c.counts["left_for_next_run"] == 0 and left == 1      # 2分前の分が残るので引き継ぐ
+    clock.t = realtime.at(DAY, "15:27")
+    c2 = collector(tmp_path, clock, realtime.at(DAY, "21:00"))
+    assert c2.collect(c2.plan()) == 0
+    assert c2.counts["fetched"] == 0 and c2.counts["already_saved"] == 12
+    assert c2.late["saved"] == 2 and c2.late["before_deadline"] == 2
+
+
+def test_two_minute_pages_go_first_when_races_overlap(tmp_path):
+    """3分後に締切のレースが重なっても、締切の近い2分前の分が先になる。"""
+    clock = Clock(9, 0)
+    c = collector(tmp_path, clock, realtime.at(DAY, "10:20"))
+    seen = []
+    c.fetch_one = lambda target, key, kind, late=False: (seen.append((target.race, late)), clock.sleep(4))
+    at = lambda t: realtime.at(DAY, t)  # noqa: E731
+    five = timedelta(minutes=5)
+    targets = [realtime.Target(at(t) - five, at(t), "12", n) for n, t in ((1, "10:00"), (2, "10:03"))]
+    c.collect(targets)
+    assert seen == [(1, False)] * 4 + [(1, True)] * 2 + [(2, False)] * 4 + [(2, True)] * 2
+
+
+def test_two_minute_pages_are_not_taken_after_deadline(tmp_path):
+    clock = Clock(10, 1)                                          # 10:00 締切のあと
+    c = collector(tmp_path, clock, realtime.at(DAY, "10:20"))
+    c.collect(c.plan())
+    assert c.late["missed"] == 1 and c.late["saved"] == 0
+    assert c.counts["after_deadline"] == 4                       # 5分前の分は今までどおり10分後まで取る
+
+
+def test_after_handover_upcoming_race_goes_before_past_ones(tmp_path):
+    clock = Clock(15, 28)                                         # 15:30 締切の2分前に引き継いだ
+    c = collector(tmp_path, clock, realtime.at(DAY, "21:00"))
+    seen = []
+    fetch = c.fetch_one
+    c.fetch_one = lambda t, key, kind, late=False: (seen.append((t.race, late)), fetch(t, key, kind, late))
+    c.collect(c.plan())
+    assert seen[:6] == [(12, True)] * 2 + [(12, False)] * 4
+    assert c.counts["missed"] == 11 and c.late["missed"] == 11
