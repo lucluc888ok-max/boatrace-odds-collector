@@ -1,4 +1,4 @@
-"""3連複・単勝複勝・拡連複・直前情報のページを読む。ページそのものは残さず、読み取った値と表の文字だけを残す。"""
+"""3連複・単勝複勝・拡連複・2連単2連複・直前情報のページを読む。ページそのものは残さず、読み取った値と表の文字だけを残す。"""
 from __future__ import annotations
 
 import re
@@ -114,6 +114,38 @@ def parse_wide(soup):
                     quotes[f"{first}={second}"] = values
         return quotes
     return {}
+
+
+def parse_exacta_quinella(soup):
+    """2連単 {"1-2": "倍率"} と2連複 {"1=2": "倍率"}。形が想定と違えば空にする。
+
+    どちらの表も5行×6列で、列が1番目の艇、1マスは (相手の艇, 倍率) の2セル。
+    2連単は全部のマスが埋まり、2連複は 1番目 < 2番目 のマスだけが埋まる。
+    """
+    tables = []
+    for block in soup.select("div.table1"):
+        rows = [tr.select("td") for tr in block.select("table > tbody > tr")]
+        if len(rows) == 5 and all(len(tds) == 12 for tds in rows):
+            tables.append(rows)
+    if len(tables) != 2:
+        return {}
+    exacta, quinella = {}, {}
+    for row in range(5):
+        for first in range(1, 7):
+            other = [n for n in range(1, 7) if n != first][row]
+            lane, odds = tables[0][row][2 * first - 2], tables[0][row][2 * first - 1]
+            if _number(lane.get_text()) != str(other):
+                return {}
+            if value := _number(odds.get_text()):
+                exacta[f"{first}-{other}"] = value
+            second = row + 2
+            if first < second:
+                lane, odds = tables[1][row][2 * first - 2], tables[1][row][2 * first - 1]
+                if _number(lane.get_text()) != str(second):
+                    return {}
+                if value := _number(odds.get_text()):
+                    quinella[f"{first}={second}"] = value
+    return {"exacta": exacta, "quinella": quinella} if exacta or quinella else {}
 
 
 def _unit(text, suffix):

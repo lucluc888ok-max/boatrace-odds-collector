@@ -1,7 +1,7 @@
-"""その日のレースの3連単・単勝複勝・3連複・拡連複のオッズを、締切の約5分前に1回ずつ取って保存する。
+"""その日のレースの全券種のオッズを、締切の約5分前に1回ずつ取って保存する。
 
-3連単を先に取り、続けて単勝複勝、3連複、拡連複の順に取る（1ページごとに3秒以上空ける）。
-単勝複勝と拡連複は、締切の約2分前にももう1回取る。
+3連単を先に取り、続けて単勝複勝、3連複、拡連複、2連単2連複の順に取る（1ページごとに3秒以上空ける）。
+締切の約2分前にも、単勝複勝と拡連複から順に全券種をもう1回取る。
 
 GitHub の時刻指定の起動は遅れるので、1回の実行（最長約5時間40分）の終わりに次の実行へ引き継ぎ、
 朝から最終レースまで途切れずに動く。ページそのものは保存せず、読み取った値だけを保存する。
@@ -22,11 +22,11 @@ from . import pages, parsers
 from .storage import LocalStore, R2Store, StorageError
 
 JST = timezone(timedelta(hours=9))
-PARSER_VERSION = 3
-KINDS = ("odds3t", "oddstf", "odds3f", "oddsk")   # 取る順番
-NAMES = {"odds3t": "3連単", "oddstf": "単勝複勝", "odds3f": "3連複", "oddsk": "拡連複"}
-ENOUGH = {"odds3t": 100, "oddstf": 4, "odds3f": 10, "oddsk": 6}  # これ以上読めたら「読めた」
-LATE_KINDS = ("oddstf", "oddsk")   # 締切2分前にも取るもの
+PARSER_VERSION = 4
+KINDS = ("odds3t", "oddstf", "odds3f", "oddsk", "odds2tf")   # 取る順番
+NAMES = {"odds3t": "3連単", "oddstf": "単勝複勝", "odds3f": "3連複", "oddsk": "拡連複", "odds2tf": "2連単2連複"}
+ENOUGH = {"odds3t": 100, "oddstf": 4, "odds3f": 10, "oddsk": 6, "odds2tf": 12}  # これ以上読めたら「読めた」
+LATE_KINDS = ("oddstf", "oddsk", "odds2tf", "odds3f", "odds3t")   # 締切2分前に取る順番
 LEAD_MINUTES = 5          # 締切の何分前に取るか
 LATE_LEAD = 2             # 2回目は締切の何分前に取るか
 GIVE_UP_AFTER = 10        # 締切からこの分数を過ぎたものは取りに行かない
@@ -65,6 +65,9 @@ def read_odds(kind, html):
     if kind == "oddstf":
         data = parsers.parse_win_place(soup)
         return data, len(data.get("win", {}))
+    if kind == "odds2tf":
+        data = parsers.parse_exacta_quinella(soup)
+        return data, len(data.get("exacta", {})) if len(data.get("quinella", {})) >= 6 else 0
     data = parsers.parse_trio(soup) if kind == "odds3f" else parsers.parse_wide(soup)
     return data, len(data)
 
@@ -105,7 +108,7 @@ class Collector:
     def collect(self, targets):
         """この実行の時間内に取る分を取り、残りの件数を返す。
 
-        締切5分前（全種類）と締切2分前（単勝複勝・拡連複）を1ページずつ順に取る。
+        締切5分前（全種類）と締切2分前（全種類）を1ページずつ順に取る。
         同時に待っているときは、締切が近い2分前の分を先に取る。
         """
         gap = timedelta(minutes=self.lead - LATE_LEAD)
@@ -198,7 +201,7 @@ class Collector:
             "odds": odds, "odds_count": count, "source_url": url, "parser_version": PARSER_VERSION,
             "run_id": self.run_id, "lead_minutes": LATE_LEAD if late else self.lead,
         }
-        if kind == "oddsk" and count < ENOUGH[kind]:
+        if kind in ("oddsk", "odds2tf") and count < ENOUGH[kind]:
             # 読み取れなかったときに後から読み直せるよう、表の文字だけを残す
             record["tables"] = parsers.tables_text(parsers.soup_of(html))
         self.store.put(key, json.dumps(record, ensure_ascii=False).encode(), "application/json")

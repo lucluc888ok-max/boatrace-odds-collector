@@ -48,6 +48,21 @@ def wide_page(value=lambda a, b: f"{a}.{b}-{b}.{a}"):
             f'<div class="table1"><table><thead><tr>{head}</tr></thead><tbody>{"".join(rows)}</tbody></table></div>')
 
 
+def exacta_quinella_page(absent=None):
+    """2連単（全部のマス）と2連複（1番目 < 2番目 のマスだけ）。1マスは (相手の艇, 倍率) の2セル。"""
+    def cell(a, b, value):
+        return f'<td class="is-boatColor{b}">{b}</td><td class="oddsPoint">{"欠場" if absent in (a, b) else value}</td>'
+    blank = '<td class="is-disabled"></td><td class="is-disabled"></td>'
+    exacta, quinella = "", ""
+    for row in range(5):
+        others = {a: [n for n in range(1, 7) if n != a][row] for a in range(1, 7)}
+        exacta += "<tr>" + "".join(cell(a, b, f"{a}{b}.0") for a, b in others.items()) + "</tr>"
+        quinella += "<tr>" + "".join(cell(a, row + 2, f"{a}.{row + 2}") if a < row + 2 else blank
+                                     for a in range(1, 7)) + "</tr>"
+    block = '<div class="table1"><table><tbody>{}</tbody></table></div>'
+    return block.format("<tr><td>x</td></tr>") + block.format(exacta) + block.format(quinella)
+
+
 def before_page():
     boats = ""
     for n in range(1, 7):
@@ -97,6 +112,16 @@ def test_parse_wide():
     # ほかの券種のページを読んでも、拡連複として保存しない
     assert parsers.parse_wide(parsers.soup_of(trio_page())) == {}
     assert parsers.parse_wide(parsers.soup_of(win_place_page())) == {}
+
+
+def test_parse_exacta_quinella():
+    data = parsers.parse_exacta_quinella(parsers.soup_of(exacta_quinella_page()))
+    assert len(data["exacta"]) == 30 and data["exacta"]["1-2"] == "12.0" and data["exacta"]["6-5"] == "65.0"
+    assert len(data["quinella"]) == 15 and data["quinella"]["1=2"] == "1.2" and data["quinella"]["5=6"] == "5.6"
+    absent = parsers.parse_exacta_quinella(parsers.soup_of(exacta_quinella_page(absent=3)))
+    assert len(absent["exacta"]) == 20 and len(absent["quinella"]) == 10
+    for other in (wide_page(), trio_page(), win_place_page()):
+        assert parsers.parse_exacta_quinella(parsers.soup_of(other)) == {}
 
 
 def official(url, cancelled_race=None):
